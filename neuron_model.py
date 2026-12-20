@@ -274,6 +274,20 @@ class APLIFNode(BaseNode):
         )
 
 
+class EarlyAPLIFNode(BaseNode):
+    """51c2952 APLIF under the original decay_input=True, v_reset=0 settings."""
+    def __init__(self, init_tau, surrogate_function, detach_reset):
+        super().__init__(1., 0., surrogate_function, detach_reset)
+        if init_tau <= 1:
+            raise ValueError('init_tau must exceed one')
+        self.w = nn.Parameter(torch.tensor(-math.log(init_tau - 1.)))
+
+    def neuronal_charge(self, x):
+        v = torch.as_tensor(self.v, device=x.device)
+        alpha = self.w.sigmoid()
+        self.v = v + (x - v) * alpha - torch.exp(v - self.v_threshold) * (1. / alpha) / 10
+
+
 def build_neuron(neuron_type: str = 'APLIF', **kwargs):
     """
     返回一个无参构造器，每次调用生成一个新的 neuron instance
@@ -285,6 +299,11 @@ def build_neuron(neuron_type: str = 'APLIF', **kwargs):
     default_detach_reset = kwargs.pop('detach_reset', True)
 
     neuron_type = neuron_type.upper()
+
+    if neuron_type == 'EARLY_APLIF':
+        if kwargs.get('use_extra_exp_leak') or kwargs.get('learn_beta') or kwargs.get('learn_tau_adp'):
+            raise ValueError("EARLY_APLIF has fixed threshold and intrinsic exponential leak")
+        return lambda: EarlyAPLIFNode(kwargs.get('init_tau', 2.), default_surrogate, default_detach_reset)
 
     if neuron_type == 'LIF':
         tau = kwargs.pop('tau', 2.0)
@@ -385,7 +404,7 @@ def build_neuron(neuron_type: str = 'APLIF', **kwargs):
     else:
         raise ValueError(
             f"未知的神经元类型: '{neuron_type}'。"
-            f"支持的类型: LIF, PLIF, ALIF, APLIF"
+            f"支持的类型: LIF, PLIF, ALIF, APLIF, EARLY_APLIF"
         )
 
     return _builder

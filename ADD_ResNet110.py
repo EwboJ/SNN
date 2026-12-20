@@ -27,6 +27,25 @@ def conv1x1(in_planes: int, out_planes: int, stride: int = 1) -> nn.Conv2d:
     return nn.Conv2d(in_planes, out_planes, kernel_size=1, stride=stride, bias=False)
 
 
+MODES = ('none', 'standard', 'sum', 'and', 'iand', 'or', 'xor', 'xor_or')
+
+
+def spike_merge(skip, branch, mode):
+    if mode == 'none':
+        return branch
+    if mode == 'sum':
+        return skip + branch
+    if mode == 'and':
+        return skip * branch
+    if mode == 'iand':
+        return skip * (1 - branch)
+    if mode in ('or', 'xor_or', 'ADD'):
+        return skip + branch - skip * branch
+    if mode == 'xor':
+        return skip + branch - 2 * (skip * branch)
+    raise ValueError(mode)
+
+
 class BasicBlock(nn.Module):
     expansion: int = 1
 
@@ -81,19 +100,13 @@ class BasicBlock(nn.Module):
             out += identity
             out = self.sn2(out)
         else:
-            if self.residual_mode == 'ADD':
-                # ADD 残差：out + identity - 2*out*identity (XOR-like)
-                out1 = out + identity - 2 * (out * identity)
-                out = self.conv2(out1)
-                out = self.bn2(out)
-                out = self.sn2(out)
-                out = identity + out - (identity * out)  # OR-like 合并
+            if self.residual_mode in ('ADD', 'xor_or'):
+                out = spike_merge(identity, out, 'xor')
+            out = self.bn2(self.conv2(out))
+            if self.residual_mode == 'standard':
+                out = self.sn2(out + identity)
             else:
-                # standard 残差：经典 ResNet add
-                out = self.conv2(out)
-                out = self.bn2(out)
-                out = out + identity
-                out = self.sn2(out)
+                out = spike_merge(identity, self.sn2(out), self.residual_mode)
 
         return out
 
@@ -151,25 +164,19 @@ class Bottleneck(nn.Module):
         out = self.conv1(x)
         out = self.bn1(out)
         out = self.sn1(out)
-        out = self.conv2(out)
-        out = self.bn2(out)
-        out = self.sn2(out)
-        out = self.conv3(out)
-        out = self.bn3(out)
+        inner = out
+        out = self.sn2(self.bn2(self.conv2(out)))
+        if self.downsample is None and self.residual_mode == 'xor_or':
+            # sn1 and sn2 have equal width. The external skip has 4x that width.
+            out = spike_merge(inner, out, 'xor')
+        out = self.bn3(self.conv3(out))
 
         if self.downsample is not None:
-            identity = self.downsample(x)
-            out += identity
-            out = self.sn3(out)
+            out = self.sn3(out + self.downsample(x))
+        elif self.residual_mode == 'standard':
+            out = self.sn3(out + identity)
         else:
-            if self.residual_mode == 'ADD':
-                # ADD 残差逻辑
-                out = self.sn3(out)
-                out = identity + out - (identity * out)
-            else:
-                # standard 残差
-                out = out + identity
-                out = self.sn3(out)
+            out = spike_merge(identity, self.sn3(out), self.residual_mode)
 
         return out
 

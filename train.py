@@ -68,7 +68,7 @@ import argparse
 import math
 from tqdm import tqdm
 import numpy as np
-from ADD_ResNet110 import resnet110
+from ADD_ResNet110 import MODES, resnet110
 from torch.utils.tensorboard import SummaryWriter
 
 # seed 将在 main() 中根据命令行参数设置
@@ -692,7 +692,7 @@ def main():
     parser.add_argument('-T', default=8, type=int,
                         help='仿真时间步数 (simulating time-steps)')
     parser.add_argument('--neuron_type', default='APLIF', type=str,
-                        choices=['LIF', 'PLIF', 'ALIF', 'APLIF'],
+                        choices=['LIF', 'PLIF', 'ALIF', 'APLIF', 'EARLY_APLIF'],
                         help='神经元类型')
     parser.add_argument('--init_tau', default=2.0, type=float,
                         help='PLIF/APLIF 的初始膜时间常数')
@@ -713,7 +713,7 @@ def main():
     parser.add_argument('--extra_exp_leak_scale', default=0.0, type=float,
                         help='额外 exp 非线性漏电项的缩放系数')
     parser.add_argument('--residual_mode', default='ADD', type=str,
-                        choices=['standard', 'ADD'],
+                        choices=(*MODES, 'ADD'),
                         help='残差连接模式')
     parser.add_argument('--dataset', default='cifar10', type=str,
                         choices=['cifar10', 'cifar100', 'corridor',
