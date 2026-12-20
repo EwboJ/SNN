@@ -75,11 +75,12 @@ class Activity:
                     layer_rates={k: v / self.sizes[k] for k, v in counts.items()})
 
 
-def epoch(net, loader, device, opt=None):
+def epoch(net, loader, device, opt=None, progress=None):
+    start = time.perf_counter()
     net.train(opt is not None)
     correct = loss_sum = samples = 0
     with torch.set_grad_enabled(opt is not None):
-        for x, y in loader:
+        for batch, (x, y) in enumerate(loader, 1):
             x, y = x.to(device), y.to(device)
             if opt is not None:
                 opt.zero_grad(set_to_none=True)
@@ -94,6 +95,10 @@ def epoch(net, loader, device, opt=None):
             correct += (logits.argmax(1) == y).sum().item()
             samples += len(y)
             loss_sum += loss.item() * len(y)
+            if progress and (batch == 1 or batch % 200 == 0 or batch == len(loader)):
+                elapsed = time.perf_counter() - start
+                print(f'{progress} batch={batch}/{len(loader)} loss={loss_sum/samples:.5f} '
+                      f'acc={correct/samples:.4f} elapsed_s={elapsed:.1f}', flush=True)
     return dict(loss=loss_sum / samples, accuracy=correct / samples, n=samples)
 
 
@@ -156,11 +161,15 @@ def run(a, datasets_pair, config, path):
     def loader(data, shuffle=False):
         return DataLoader(data, batch_size=a.batch, shuffle=shuffle, num_workers=a.workers)
 
-    for e in range(len(history), a.epochs):
+    # An invocation limit is independent of the experiment's fixed training budget.
+    target = a.until_epoch if a.until_epoch is not None else a.epochs
+    for e in range(len(history), target):
+        started = time.perf_counter()
         random.seed(seed + e)
         np.random.seed(seed + e)
         torch.manual_seed(seed + e)
-        train_stats = epoch(net, loader(train, True), a.device, opt)
+        train_stats = epoch(net, loader(train, True), a.device, opt,
+                            progress=f'{path.name} epoch={e+1}/{a.epochs}')
         val_stats = epoch(net, loader(val), a.device)
         scheduler.step()
         score = val_stats['accuracy']
@@ -170,7 +179,10 @@ def run(a, datasets_pair, config, path):
         save(latest, dict(net=net.state_dict(), optimizer=opt.state_dict(),
                           scheduler=scheduler.state_dict(), history=history))
         save(path / 'history.json', history)
-        print(path, history[-1], flush=True)
+        print(path, history[-1], f'train_val_save_s={time.perf_counter()-started:.1f}', flush=True)
+    if len(history) < a.epochs:
+        print(f'Paused {path.name} at {len(history)}/{a.epochs}. No test evaluation.', flush=True)
+        return
     state = torch.load(best, map_location='cpu', weights_only=True)
     net.load_state_dict(state['net'])
     evaluation = val if a.smoke else datasets.CIFAR10(a.data, train=False, transform=transform)
@@ -208,6 +220,8 @@ def main():
     p.add_argument('--steps', nargs='+', type=int, default=[8])
     p.add_argument('--seeds', nargs='+', type=int, default=[42])
     p.add_argument('--epochs', type=int, default=151)
+    p.add_argument('--until-epoch', type=int,
+                   help='pause each formal run after this absolute epoch, before testing')
     p.add_argument('--batch', type=int, default=16)
     p.add_argument('--workers', type=int, default=4)
     p.add_argument('--device', default='cuda:0')
@@ -219,6 +233,8 @@ def main():
     action.add_argument('--plan', action='store_true', help='print combinations without opening data')
     action.add_argument('--formal', action='store_true', help='train on 45k and evaluate best on test')
     a = p.parse_args()
+    if a.until_epoch is not None and (not a.formal or not 1 <= a.until_epoch < a.epochs):
+        p.error('--until-epoch requires --formal and a value from 1 to epochs-1')
     if min(a.epochs, a.batch, *a.steps) < 1:
         p.error('epochs, batch and steps must be positive')
     root = a.out / ('smoke' if a.smoke else 'formal')

@@ -60,7 +60,7 @@ class AblationTests(unittest.TestCase):
 
     def test_resume_and_evaluation(self):
         data = torch.utils.data.TensorDataset(torch.randn(4, 3, 8, 8), torch.arange(4))
-        args = SimpleNamespace(workers=0, device='cpu', batch=2, epochs=1,
+        args = SimpleNamespace(workers=0, device='cpu', batch=2, epochs=1, until_epoch=None,
                                resume=False, smoke=False, data='unused')
         cfg = dict(seed=42, neuron='EARLY_APLIF', mode='or', depth=44,
                    T=2, criterion='cross_entropy')
@@ -85,6 +85,31 @@ class AblationTests(unittest.TestCase):
                 ablation.run(args, (data, data, None), cfg, path)
             ablation.summary(Path(d))
             self.assertTrue((Path(d) / 'summary.csv').exists())
+
+    def test_pause_then_resume(self):
+        data = torch.utils.data.TensorDataset(torch.randn(4, 3, 8, 8), torch.arange(4))
+        args = SimpleNamespace(workers=0, device='cpu', batch=2, epochs=2, until_epoch=1,
+                               resume=True, smoke=False, data='unused')
+        cfg = dict(seed=42, neuron='EARLY_APLIF', mode='standard', depth=44, T=2, epochs=2)
+        def tiny(*args, **kwargs):
+            return SorResNet(Bottleneck, [2, 2, 2], base_channels=4, **kwargs)
+        with TemporaryDirectory() as d, patch.object(ablation, 'SorResNet', tiny), \
+                patch.object(ablation.datasets, 'CIFAR10', return_value=data) as test:
+            path = Path(d) / 'staged'
+            for _ in range(2):
+                ablation.run(args, (data, data, None), cfg, path)
+                self.assertEqual(len(json.loads((path / 'history.json').read_text())), 1)
+                self.assertFalse((path / 'metrics.json').exists())
+                test.assert_not_called()
+            args.until_epoch = None
+            ablation.run(args, (data, data, None), cfg, path)
+            test.assert_called_once()
+            other = Path(d) / 'continuous'
+            ablation.run(args, (data, data, None), cfg, other)
+            staged = torch.load(path / 'latest.pt', weights_only=True)
+            continuous = torch.load(other / 'latest.pt', weights_only=True)
+            self.assertEqual(len(staged['history']), 2)
+            torch.testing.assert_close(staged, continuous, rtol=0, atol=0)
 
     def test_activity(self):
         for name in NEURONS:
