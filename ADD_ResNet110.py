@@ -100,13 +100,15 @@ class BasicBlock(nn.Module):
             out += identity
             out = self.sn2(out)
         else:
-            if self.residual_mode in ('ADD', 'xor_or'):
+            if self.residual_mode in ('ADD', 'xor_or', 'inner_xor'):
                 out = spike_merge(identity, out, 'xor')
             out = self.bn2(self.conv2(out))
             if self.residual_mode == 'standard':
                 out = self.sn2(out + identity)
             else:
-                out = spike_merge(identity, self.sn2(out), self.residual_mode)
+                out = self.sn2(out)
+                if self.residual_mode != 'inner_xor':
+                    out = spike_merge(identity, out, self.residual_mode)
 
         return out
 

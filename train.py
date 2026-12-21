@@ -713,7 +713,7 @@ def main():
     parser.add_argument('--extra_exp_leak_scale', default=0.0, type=float,
                         help='额外 exp 非线性漏电项的缩放系数')
     parser.add_argument('--residual_mode', default='ADD', type=str,
-                        choices=(*MODES, 'ADD'),
+                        choices=(*MODES, 'ADD', 'inner_xor'),
                         help='残差连接模式')
     parser.add_argument('--dataset', default='cifar10', type=str,
                         choices=['cifar10', 'cifar100', 'corridor',
@@ -837,6 +837,8 @@ def main():
                         help='训练结束后对 test 集做最终评估')
 
     args = parser.parse_args()
+    if args.residual_mode == 'inner_xor' and args.dataset not in ('corridor', 'corridor_task'):
+        parser.error('inner_xor requires a corridor BasicBlock backbone')
     if args.base_channels <= 0:
         parser.error("--base_channels 必须为正整数")
 
