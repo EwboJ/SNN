@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>走廊动作识别 · 残差消融</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#172c3e;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1240px;margin:auto;padding:24px}header{background:#102d40;color:white}
+header p{color:#bcd8db;margin:4px 0}h1{font-size:26px;margin:4px 0 8px}h2{font-size:18px;margin:0 0 12px}h3{font-size:14px;margin:4px 0 10px}
+section{padding:19px 22px;background:white;border:1px solid #dce5e9;border-radius:12px;margin-bottom:18px;overflow:auto}
+select,button{font:inherit;background:white;color:#0b665e;border:1px solid #bcced1;padding:6px 11px;border-radius:6px;cursor:pointer}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:13px}
+th,td{padding:7px;border-bottom:1px solid #e7edef}th{color:#506174;background:#f5f8fa;font-weight:500}td:first-child,th:first-child{text-align:left}
+tr[data-id]{cursor:pointer}tr[data-id]:hover,.chosen{background:#eaf6f5}td button{border:0;padding:0;background:none;text-align:left}
+a{color:#006b62;text-decoration:none;margin-right:9px}small,.note{color:#536879;font-size:13px}.note{margin:10px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:28px}.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.tools h2{margin:0 auto 0 0}.bar{display:inline-block;background:#168581;height:9px;border-radius:2px}.scale{display:inline-block;width:96px;text-align:left;background:#e6f1ef;margin-right:9px;line-height:9px}.delta{color:#945217}
+@media(max-width:820px){.grid{grid-template-columns:1fr}main{padding:10px}section{padding:14px}.grid>div{overflow:auto}}
+</style>
+<header><div><p>真实走廊　/　action3_balanced_v1　/　测试集</p>
+<h1>走廊动作识别　残差与神经元消融</h1><p id="subtitle"></p></div></header>
+<main>
+<section><div class="tools"><h2>逐模型对照</h2>
+<select id="filter" aria-label="模型筛选"><option value="core">早期 APLIF · T4 · B16</option><option value="all">全部模型</option><option value="neurons">神经元对照 · 联合连接 · T4 · B16</option></select>
+<select id="sort" aria-label="排序"><option value="accuracy">按复评准确率</option><option value="macro_f1">按宏 F1</option><option value="recorded">按归档准确率</option></select></div>
+<div id="summary"></div>
+<p class="note">点模型名称查看各类和轨迹结果。Δ 帧为本地复评比原归档多判对的帧数。T 为时间步，B 为训练批量，S 为随机种子。原始 ADD 在走廊结构中对应 XOR+OR。</p></section>
+<section><div class="tools"><h2 id="focus"></h2><div id="links"></div></div>
+<div class="grid"><div><h3>混淆矩阵　行是真实类别，列是预测类别</h3><div id="matrix"></div><br>
+<h3>类别表现</h3><div id="classes"></div><br><h3>动作阶段</h3><div id="phases"></div></div><div><h3>各测试轨迹</h3><div id="tracks"></div></div></div>
+<p id="signal" class="note"></p></section>
+<section><h2>分组汇总</h2><div id="groups"></div><p class="note">每行仅合并神经元、模式、时间步和训练批量一致的结果。标准差为种子间样本标准差，单次实验留空。相邻视频帧相关，帧数不能当作独立重复实验次数。</p></section>
+<section><h2>数据与口径</h2><div id="exports"></div>
+<p class="note">复评使用相同的 8 条测试轨迹。发放率按全部时间步的神经元元素加权。非二值率只测同形残差块输出，统计大于 1 的元素。本组运算的输入和输出均为非负整数。推理耗时为预热后 5 次同批前向与重置的每帧均值，受设备负载影响，不代表闭环延迟或硬件能耗。</p></section>
+</main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), pct=v=>(100*v).toFixed(2)+'%', label=['左转','直行','右转'];
+const bar=v=>'<span class="scale"><span class="bar" style="width:'+v*100+'%"></span></span>'+pct(v);
+const name=r=>r.neuron.replace('EARLY_APLIF','早期 APLIF')+' / '+r.mode.toUpperCase().replace('XOR_OR','XOR+OR')+' / T'+r.T+' B'+r.batch;
+const table=(head,rows)=>'<table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function show(id){
+ const r=data.items.find(v=>v.id===id),d=data.detail[id];
+ document.querySelectorAll('tr[data-id]').forEach(tr=>tr.classList.toggle('chosen',tr.dataset.id===id));
+ el('focus').textContent=name(r)+' S'+r.seed;
+ el('matrix').innerHTML=table(['真实 / 预测',...label],d.cm.map((line,i)=>[label[i],...line.map((n,j)=>'<b style="display:block;padding:5px;background:rgba('+(i===j?'16,141,128':'212,111,56')+','+(.05+.36*n/d.labels[i].support)+')">'+n+'</b>')]));
+ el('classes').innerHTML=table(['类别','样本数','精确率','召回率','F1'],d.labels.map((v,i)=>[label[i],v.support,pct(v.precision),pct(v.recall),pct(v.f1)]));
+ el('tracks').innerHTML=table(['轨迹','正确 / 总帧','准确率'],d.runs.map(t=>[safe(t.run),t.correct+' / '+t.n,bar(t.accuracy)]));
+ el('phases').innerHTML=table(['阶段','正确 / 总帧','准确率'],d.phases.map(t=>[safe(t.phase),t.correct+' / '+t.n,bar(t.accuracy)]));
+ el('signal').textContent='最佳轮次 '+r.epoch+'　验证准确率 '+pct(r.val)+'　测试损失 '+r.loss.toFixed(4)+'　脉冲数/帧 '+Math.round(r.spikes_per_frame).toLocaleString()+'　融合峰值 '+r.peak_merge+'　批量耗时折算 '+r.ms_per_frame.toFixed(2)+' ms/帧';
+ el('links').innerHTML=['frames','layers'].map((f,i)=>'<a href="runs/'+encodeURIComponent(id)+'/'+f+'.csv">'+['逐帧数据','分层统计'][i]+' ↗</a>').join('');
+}
+function render(){
+ const f=el('filter').value, k=el('sort').value;
+ const rows=data.items.filter(r=>f==='all'||(r.T===4&&r.batch===16&&(f==='core'?r.neuron==='EARLY_APLIF':r.mode==='xor_or'))).sort((a,b)=>b[k]-a[k]);
+ if(!rows.length){el('filter').value='all';return render()}
+ el('summary').innerHTML=table(['模型','归档','复评','Δ 帧','宏 F1','发放率','非二值率','错误帧'],rows.map(r=>['<button>'+safe(name(r))+' S'+r.seed+'</button>',pct(r.recorded),bar(r.accuracy),'<span class="delta">'+(r.delta_frames>0?'+':'')+r.delta_frames+'</span>',pct(r.macro_f1),pct(r.spike_rate),pct(r.nonbinary),r.n-r.correct]));
+ el('summary').querySelectorAll('tbody tr').forEach((tr,i)=>{tr.dataset.id=rows[i].id;tr.onclick=()=>show(rows[i].id)});
+ show(rows[0].id);
+}
+const first=data.items[0];
+el('subtitle').textContent=data.items.length+' 个检查点　·　1,223 帧　·　'+first.hardware+'　·　复评批量 '+first.eval_batch;
+el('filter').onchange=render;el('sort').onchange=render;
+el('groups').innerHTML=table(['模型','种子','准确率均值','标准差','宏 F1 均值','标准差'],data.groups.map(g=>[safe(name(g)),g.seeds,pct(g.accuracy_mean),g.n>1?pct(g.accuracy_sd):'—',pct(g.macro_f1_mean),g.n>1?pct(g.macro_f1_sd):'—']));
+el('exports').innerHTML=Object.entries({summary:'模型汇总',classes:'分类结果',confusion:'混淆矩阵',trajectories:'轨迹',phases:'动作阶段',grouped:'多种子',paired:'配对差异',disagreements:'三组分歧帧',components:'组件效应'}).filter(([k])=>data.files.includes(k)).map(([k,v])=>'<a href="'+k+'.csv">'+v+' ↗</a>').join('');
+render();
+</script></html>
